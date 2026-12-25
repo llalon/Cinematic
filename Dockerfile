@@ -53,7 +53,6 @@ RUN apt-get update \
         git \
         groovy \
         kotlin \
-        scala \
         jruby \
         nodejs \
         npm \
@@ -85,7 +84,6 @@ RUN java -version \
     && jruby -v \
     && groovy --version \
     && kotlinc -version \
-    && scala -version \
     && node --version \
     && npm --version \
     && command -v xyrun
