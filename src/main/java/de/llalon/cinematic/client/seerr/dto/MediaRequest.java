@@ -3,7 +3,7 @@ package de.llalon.cinematic.client.seerr.dto;
 import com.squareup.moshi.Json;
 import java.time.LocalDateTime;
 import java.util.List;
-import lombok.AllArgsConstructor;
+import lombok.RequiredArgsConstructor;
 import lombok.Data;
 
 /**
@@ -15,9 +15,12 @@ import lombok.Data;
  * 3 = DECLINED
  */
 @Data
-@AllArgsConstructor
+@RequiredArgsConstructor
 public class MediaRequest {
     private final Integer id;
+
+    /** The media type returned by Seerr, either "movie" or "tv". */
+    private String type;
 
     /**
      * Status of the request.
