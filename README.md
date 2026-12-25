@@ -18,7 +18,7 @@ It integrates:
 
 ## Requirements
 
-- Java JDK 11+
+- JDK 17 or newer
 - 1 or more of integrated services
 
 ## Usage
