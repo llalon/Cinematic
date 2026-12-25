@@ -12,6 +12,7 @@ import de.llalon.cinematic.client.radarr.exception.RadarrApiException;
 import de.llalon.cinematic.client.radarr.exception.RadarrClientException;
 import java.io.IOException;
 import java.lang.reflect.Type;
+import java.time.LocalDate;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.*;
@@ -63,6 +64,23 @@ public class RadarrClient {
         if (this.apiKey == null || this.apiKey.isEmpty()) {
             throw new IllegalArgumentException("Invalid API Key: " + properties.getApiKey());
         }
+    }
+
+    /**
+     * Get monitored movie releases, for the requested calendar range.
+     *
+     * @param start Start of the calendar range
+     * @param end End of the calendar range
+     * @return list of scheduled movies
+     */
+    public List<MovieResource> getCalendar(LocalDate start, LocalDate end) {
+        HttpUrl url = baseUrl.newBuilder()
+                .addPathSegments("api/v3/calendar")
+                .addQueryParameter("start", start.toString())
+                .addQueryParameter("end", end.toString())
+                .build();
+        Type type = Types.newParameterizedType(List.class, MovieResource.class);
+        return get(url, type);
     }
 
     // ==================== MOVIES ====================

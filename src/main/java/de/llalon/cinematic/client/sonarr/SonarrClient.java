@@ -14,6 +14,7 @@ import de.llalon.cinematic.client.sonarr.exception.SonarrApiException;
 import de.llalon.cinematic.client.sonarr.exception.SonarrClientException;
 import java.io.IOException;
 import java.lang.reflect.Type;
+import java.time.Instant;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.*;
@@ -133,6 +134,24 @@ public class SonarrClient {
                 .addQueryParameter("deleteFiles", String.valueOf(deleteFiles))
                 .build();
         delete(url);
+    }
+
+    /**
+     * Get monitored episode airings, including their series, for the requested calendar range.
+     *
+     * @param start Start of the calendar range
+     * @param end End of the calendar range
+     * @return list of scheduled episodes
+     */
+    public List<EpisodeResource> getCalendar(Instant start, Instant end) {
+        HttpUrl url = baseUrl.newBuilder()
+                .addPathSegments("api/v3/calendar")
+                .addQueryParameter("start", start.toString())
+                .addQueryParameter("end", end.toString())
+                .addQueryParameter("includeSeries", "true")
+                .build();
+        Type type = Types.newParameterizedType(List.class, EpisodeResource.class);
+        return get(url, type);
     }
 
     // ==================== EPISODES ====================
