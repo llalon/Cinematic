@@ -13,6 +13,8 @@ import java.lang.reflect.Type;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.*;
 
@@ -33,19 +35,19 @@ import okhttp3.*;
  * - Torrent properties retrieval
  * - Idempotent operations safe for replay
  *
- * @see <a href="https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-4.1)">qBittorrent WebUI API</a>
+ * @see <a href="https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-5.0)">qBittorrent WebUI API</a>
  */
 @Slf4j
 public class QBittorrentClient {
 
-    private static final MediaType FORM_URLENCODED = MediaType.get("application/x-www-form-urlencoded");
+    private static final Pattern PORT_QUALIFIED_SESSION_COOKIE = Pattern.compile("QBT_SID_[0-9]+");
 
     private final String username;
     private final String password;
     private final OkHttpClient httpClient;
     private final Moshi moshi;
     private final HttpUrl baseUrl;
-    private volatile String sessionCookie;
+    private String sessionCookie;
 
     /**
      * Constructs a new {@code QBittorrentClient}.
@@ -83,7 +85,7 @@ public class QBittorrentClient {
      *
      * @throws QBittorrentApiException if authentication fails
      */
-    private void login() {
+    private String login() {
         log.debug("Logging in to qBittorrent");
 
         HttpUrl url = baseUrl.newBuilder().addPathSegments("api/v2/auth/login").build();
@@ -112,17 +114,32 @@ public class QBittorrentClient {
                         "Login failed with HTTP " + response.code(), response.code(), errorBody);
             }
 
-            // Extract SID cookie from response
-            List<String> cookies = response.headers("Set-Cookie");
-            for (String cookie : cookies) {
-                if (cookie.startsWith("SID=")) {
-                    this.sessionCookie = cookie.split(";")[0];
-                    log.debug("Successfully logged in to qBittorrent");
-                    return;
-                }
+            String responseBody = response.body() != null ? response.body().string() : "";
+            if ("Fails.".equals(responseBody.trim())) {
+                throw new QBittorrentApiException("Login failed: invalid credentials", response.code(), responseBody);
             }
 
-            throw new QBittorrentApiException("Login successful but no SID cookie received", 200, "");
+            List<Cookie> cookies = Cookie.parseAll(response.request().url(), response.headers()).stream()
+                    .filter(cookie -> !cookie.value().isEmpty() && cookie.expiresAt() > System.currentTimeMillis())
+                    .toList();
+            for (Cookie cookie : cookies) {
+                if (PORT_QUALIFIED_SESSION_COOKIE.matcher(cookie.name()).matches()) {
+                    return cookie.name() + "=" + cookie.value();
+                }
+            }
+            for (Cookie cookie : cookies) {
+                if ("SID".equals(cookie.name())) {
+                    return cookie.name() + "=" + cookie.value();
+                }
+            }
+            // Older servers can use a configured cookie name. Only accept an unambiguous legacy login.
+            if ("Ok.".equals(responseBody.trim()) && cookies.size() == 1) {
+                Cookie cookie = cookies.get(0);
+                return cookie.name() + "=" + cookie.value();
+            }
+
+            throw new QBittorrentApiException(
+                    "Login succeeded but no qBittorrent session cookie was received", response.code(), responseBody);
         } catch (IOException e) {
             throw new QBittorrentApiException("Failed to login to qBittorrent", e);
         }
@@ -132,7 +149,7 @@ public class QBittorrentClient {
      * Logout from qBittorrent (invalidate session).
      * Optional - called automatically on JVM shutdown if needed.
      */
-    public void logout() {
+    public synchronized void logout() {
         if (sessionCookie == null) {
             return;
         }
@@ -145,6 +162,7 @@ public class QBittorrentClient {
                 .url(url)
                 .post(RequestBody.create("", null))
                 .header("Cookie", sessionCookie)
+                .header("Referer", baseUrl.toString())
                 .build();
 
         try (Response response = httpClient.newCall(request).execute()) {
@@ -160,10 +178,13 @@ public class QBittorrentClient {
     /**
      * Ensure we have a valid session cookie, login if needed.
      */
-    private void ensureAuthenticated() {
-        if (sessionCookie == null) {
-            login();
+    private synchronized String getSessionCookie(String rejectedCookie) {
+        if (sessionCookie == null || Objects.equals(sessionCookie, rejectedCookie)) {
+            sessionCookie = null;
+            sessionCookie = login();
+            log.debug("Successfully logged in to qBittorrent");
         }
+        return sessionCookie;
     }
 
     // ==================== TORRENT MANAGEMENT ====================
@@ -240,7 +261,7 @@ public class QBittorrentClient {
     public void pauseTorrents(Collection<String> hashes) {
         String hashesParam = joinHashes(hashes);
         log.debug("Pausing torrents: {}", hashesParam);
-        post("/api/v2/torrents/pause", Map.of("hashes", hashesParam));
+        postTorrentAction("stop", "pause", hashesParam);
     }
 
     /**
@@ -252,7 +273,20 @@ public class QBittorrentClient {
     public void resumeTorrents(Collection<String> hashes) {
         String hashesParam = joinHashes(hashes);
         log.debug("Resuming torrents: {}", hashesParam);
-        post("/api/v2/torrents/resume", Map.of("hashes", hashesParam));
+        postTorrentAction("start", "resume", hashesParam);
+    }
+
+    private void postTorrentAction(String action, String legacyAction, String hashes) {
+        Map<String, String> params = Map.of("hashes", hashes);
+        try {
+            post("/api/v2/torrents/" + action, params);
+        } catch (QBittorrentApiException e) {
+            // qBittorrent 4.x has only the legacy endpoint.
+            if (!Integer.valueOf(404).equals(e.getStatusCode())) {
+                throw e;
+            }
+            post("/api/v2/torrents/" + legacyAction, params);
+        }
     }
 
     /**
@@ -482,30 +516,10 @@ public class QBittorrentClient {
      * Execute GET request with full URL.
      */
     private <T> T get(HttpUrl url, Type responseType) {
-        ensureAuthenticated();
-
-        Request request = new Request.Builder()
-                .url(url)
-                .get()
-                .header("Cookie", sessionCookie)
-                .build();
-
+        Request request = new Request.Builder().url(url).get().build();
         log.debug("GET {}", url);
 
-        try (Response response = httpClient.newCall(request).execute()) {
-            if (response.code() == 403 || response.code() == 401) {
-                // Session may have expired, try re-authenticating once
-                log.debug("Authentication failed, re-authenticating");
-                sessionCookie = null;
-                ensureAuthenticated();
-
-                // Retry request with new session
-                request = request.newBuilder().header("Cookie", sessionCookie).build();
-                try (Response retryResponse = httpClient.newCall(request).execute()) {
-                    return handleResponse(retryResponse, responseType);
-                }
-            }
-
+        try (Response response = executeAuthenticated(request)) {
             return handleResponse(response, responseType);
         } catch (IOException e) {
             throw new QBittorrentApiException("GET request failed: " + url, e);
@@ -516,8 +530,6 @@ public class QBittorrentClient {
      * Execute POST request with form parameters.
      */
     private void post(String path, Map<String, String> params) {
-        ensureAuthenticated();
-
         HttpUrl url = baseUrl.newBuilder()
                 .addPathSegments(path.replaceFirst("^/", ""))
                 .build();
@@ -525,37 +537,11 @@ public class QBittorrentClient {
         FormBody.Builder formBuilder = new FormBody.Builder();
         params.forEach(formBuilder::add);
 
-        Request request = new Request.Builder()
-                .url(url)
-                .post(formBuilder.build())
-                .header("Cookie", sessionCookie)
-                .build();
-
+        Request request =
+                new Request.Builder().url(url).post(formBuilder.build()).build();
         log.debug("POST {} with params: {}", url, params);
 
-        try (Response response = httpClient.newCall(request).execute()) {
-            if (response.code() == 403 || response.code() == 401) {
-                // Session may have expired, try re-authenticating once
-                log.debug("Authentication failed, re-authenticating");
-                sessionCookie = null;
-                ensureAuthenticated();
-
-                // Retry request with new session
-                request = request.newBuilder().header("Cookie", sessionCookie).build();
-                try (Response retryResponse = httpClient.newCall(request).execute()) {
-                    if (!retryResponse.isSuccessful()) {
-                        String errorBody = retryResponse.body() != null
-                                ? retryResponse.body().string()
-                                : "";
-                        throw new QBittorrentApiException(
-                                "POST request failed with HTTP " + retryResponse.code() + ": " + url,
-                                retryResponse.code(),
-                                errorBody);
-                    }
-                    return;
-                }
-            }
-
+        try (Response response = executeAuthenticated(request)) {
             if (!response.isSuccessful()) {
                 String errorBody = response.body() != null ? response.body().string() : "";
                 throw new QBittorrentApiException(
@@ -564,6 +550,24 @@ public class QBittorrentClient {
         } catch (IOException e) {
             throw new QBittorrentApiException("POST request failed: " + url, e);
         }
+    }
+
+    private Response executeAuthenticated(Request request) throws IOException {
+        String cookie = getSessionCookie(null);
+        Request.Builder requestBuilder = request.newBuilder().header("Referer", baseUrl.toString());
+        Response response = httpClient
+                .newCall(requestBuilder.header("Cookie", cookie).build())
+                .execute();
+        if (response.code() != 403 && response.code() != 401) {
+            return response;
+        }
+
+        response.close();
+        log.debug("Authentication failed, re-authenticating");
+        String refreshedCookie = getSessionCookie(cookie);
+        return httpClient
+                .newCall(requestBuilder.header("Cookie", refreshedCookie).build())
+                .execute();
     }
 
     /**
