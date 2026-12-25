@@ -8,17 +8,13 @@ applyTo: '**/*.java, **/*.kt'
 All code in this library must work in jRuby and other jvm languages with maximum compatibility.
 
 - Do not expose stream API to library consumers
-- Be compiled with bytecode target JVM 11
-- Avoid APIs introduced after Java 11
+- Compile with `--release 17` to target Java 17 bytecode and standard library APIs
 - Remain compatible with JRuby
 - Remain compatible with Android (API 26+ baseline unless otherwise specified)
 - Avoid assumptions about JVM vendor or HotSpot-only features
-- Java --release 11
-- Do not use Java 17+ APIs
 - Do not use preview features
 - No var in public APIs
 - No record, sealed (Java), or pattern matching
-- Java 11 standard library
 - Public API must be Java-friendly
 - Avoid default interface methods unless explicitly required
 - Avoid inline classes/value classes in public API
@@ -43,8 +39,6 @@ Design for dynamic invocation safety.
 - Always use `{}` with all conditionals
 - Utilize stream API internally in the library
 - Use `final` liberally
-- Produce Java 17 compatible bytecode
-- Avoid APIs introduced after Java 17 unless explicitly allowed
 - Prefer standard JDK APIs over third-party dependencies
 - Prefer immutable objects
 - Use final fields
