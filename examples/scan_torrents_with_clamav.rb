@@ -1,6 +1,7 @@
 #!/usr/bin/env jruby
 #
-# Scans completed torrents in the music, tv, and movies categories with ClamAV.
+# Scans completed torrent files under downloads/ in the music, tv, and movies
+# categories with ClamAV.
 # Blacklists torrents with malware in Sonarr/Radarr/Lidarr, then moves the
 # detected files to .Recycle.Bin. Tags clean torrents with "clamok".
 # Requires clamscan and freshclam on PATH and local access to the files at the
@@ -14,14 +15,11 @@ java_import 'de.llalon.cinematic.domain.Library'
 java_import 'java.nio.file.Files'
 java_import 'java.nio.file.Paths'
 
-LIBRARY_SHARE = "/mnt/user/media"
-TV_PATH       = "#{LIBRARY_SHARE}/tv"
-MOVIE_PATH    = "#{LIBRARY_SHARE}/movies"
-MUSIC_PATH    = "#{LIBRARY_SHARE}/music"
-RECYCLE_PATH  = "#{LIBRARY_SHARE}/.Recycle.Bin"
-CATEGORIES    = %w[music tv movies].freeze
-MEDIA_PATHS   = [MUSIC_PATH, TV_PATH, MOVIE_PATH].freeze
-CLEAN_TAG = 'clamok'
+LIBRARY_SHARE  = "/mnt/user/media"
+DOWNLOADS_PATH = "#{LIBRARY_SHARE}/downloads"
+RECYCLE_PATH   = "#{LIBRARY_SHARE}/.Recycle.Bin"
+CATEGORIES     = %w[music tv movies].freeze
+CLEAN_TAG      = 'clamok'
 
 def move_to_recycle(path)
   raise "Expected a regular file without symbolic links: #{path}" unless path.realpath == path && path.file?
@@ -48,8 +46,8 @@ def scan_file(file, save_dir)
   end
 
   path = save_dir.join(relative_path).cleanpath
-  unless MEDIA_PATHS.any? { |dir| path.to_s.start_with?(dir + File::SEPARATOR) }
-    warn "  [SKIP] Outside the music, TV, and movie directories: #{path}"
+  unless path.to_s.start_with?(DOWNLOADS_PATH + File::SEPARATOR)
+    warn "  [SKIP] Outside the downloads directory: #{path}"
     return false
   end
   unless path.realpath == path && path.file? && path.readable?
