@@ -240,6 +240,15 @@ public class Torrent extends DomainModel {
     }
 
     /**
+     * Returns the save directory that torrent file names are relative to.
+     *
+     * @return the torrent save path, or null if not available
+     */
+    public String getSavePath() {
+        return this.qbittorrentInfo.getSavePath();
+    }
+
+    /**
      * Returns the amount of data left to download (bytes).
      *
      * @return bytes left, or null if not available
