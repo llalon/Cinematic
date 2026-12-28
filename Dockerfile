@@ -49,6 +49,8 @@ RUN apt-get update \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         bash \
+        clamav \
+        clamav-freshclam \
         curl \
         git \
         groovy \
@@ -74,20 +76,6 @@ COPY --from=build /build/target/classes /app/classes
 COPY --from=build /build/target/dependency /app/lib
 
 ENV CLASSPATH="/app/classes:/app/lib/*"
-
-
-# ==========================================
-# Verify installed runtimes
-# ==========================================
-RUN java -version \
-    && javac -version \
-    && jruby -v \
-    && groovy --version \
-    && kotlinc -version \
-    && node --version \
-    && npm --version \
-    && command -v xyrun
-
 
 # ==========================================
 # Default execution
